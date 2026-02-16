@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>System Agent</title>
+    <!-- Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+    <!-- Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Style -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1><i class="fa-solid fa-robot"></i> System Agent</h1>
+            <div class="status-indicator" title="Agent Active"></div>
+        </header>
+        
+        <div id="chat-box">
+            <div class="message ai">
+                Hello! I am your System Assistant. I can manage files, run commands, and help you organize your computer.
+                <br><em>Try: "Create a folder named ProjectX on desktop"</em>
+            </div>
+        </div>
+
+        <div class="input-area">
+            <input type="text" id="user-input" placeholder="Type a command... (e.g., 'Clean my desktop')">
+            <button id="send-btn"><i class="fa-solid fa-paper-plane"></i></button>
+        </div>
+    </div>
+
+    <script>
+    document.addEventListener('DOMContentLoaded', () => {
+        const input = document.getElementById('user-input');
+        const sendBtn = document.getElementById('send-btn');
+        const chatBox = document.getElementById('chat-box');
+
+        function appendMessage(role, content) {
+            const msgDiv = document.createElement('div');
+            msgDiv.classList.add('message', role);
+            msgDiv.innerHTML = content.replace(/\n/g, '<br>');
+            chatBox.appendChild(msgDiv);
+            chatBox.scrollTop = chatBox.scrollHeight;
+            return msgDiv;
+        }
+
+        function appendToolLog(toolName, args) {
+            const logDiv = document.createElement('div');
+            logDiv.classList.add('tool-log');
+            logDiv.innerHTML = `<i class="fa-solid fa-gear fa-spin"></i> Running: <code>${toolName}</code>`;
+            chatBox.appendChild(logDiv);
+            chatBox.scrollTop = chatBox.scrollHeight;
+            return logDiv;
+        }
+
+        async function sendMessage() {
+            const text = input.value.trim();
+            if (!text) return;
+
+            // UI Updates
+            appendMessage('user', text);
+            input.value = '';
+            input.disabled = true;
+            sendBtn.disabled = true;
+            
+            try {
+                const response = await fetch('/stream', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message: text })
+                });
+
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let buffer = '';
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    
+                    buffer += decoder.decode(value, { stream: true });
+                    const lines = buffer.split('\n\n');
+                    buffer = lines.pop(); // Keep the last incomplete chunk in buffer
+
+                    for (const line of lines) {
+                        if (line.startsWith('data: ')) {
+                            try {
+                                const jsonStr = line.substring(6);
+                                const data = JSON.parse(jsonStr);
+                                
+                                if (data.type === 'tool_start') {
+                                    appendToolLog(data.tool, data.args);
+                                } else if (data.type === 'tool_end') {
+                                    const logs = document.querySelectorAll('.tool-log');
+                                    if (logs.length > 0) {
+                                        const lastLog = logs[logs.length - 1];
+                                        lastLog.innerHTML = `<i class="fa-solid fa-check" style="color:#22c55e"></i> Finished: <code>${data.tool}</code>`;
+                                        lastLog.querySelector('i').classList.remove('fa-spin');
+                                    }
+                                } else if (data.type === 'final') {
+                                    appendMessage('ai', data.content);
+                                } else if (data.type === 'error') {
+                                    appendMessage('ai', `Error: ${data.content}`);
+                                }
+                            } catch (e) {
+                                console.error("Parse error", e);
+                            }
+                        }
+                    }
+                }
+            } catch (err) {
+                console.error(err);
+                appendMessage('ai', 'Error connecting to server.');
+            } finally {
+                input.disabled = false;
+                sendBtn.disabled = false;
+                input.focus();
+            }
+        }
+
+        sendBtn.addEventListener('click', sendMessage);
+        input.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') sendMessage();
+        });
+    });
+    </script>
+</body>
+</html>
